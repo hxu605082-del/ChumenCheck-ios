@@ -23,7 +23,6 @@ struct SettingsView: View {
                 permissionSection
                 reminderSection
                 triggerSection
-                privacyFooterSection
             }
             .scrollContentBackground(.hidden)
             .background(Theme.pageBackground.ignoresSafeArea())
@@ -155,7 +154,7 @@ struct SettingsView: View {
                 handleLocationTap()
             } label: {
                 permissionRow(
-                    title: "定位与区域监测",
+                    title: "定位",
                     systemImage: "location",
                     status: locationStatusTitle,
                     color: statusColor(
@@ -166,7 +165,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("定位与区域监测，\(locationStatusTitle)")
+            .accessibilityLabel("定位，\(locationStatusTitle)")
             .accessibilityHint(locationActionHint)
 
             // Only the "While Using" state needs a second way out: tapping the
@@ -245,48 +244,51 @@ struct SettingsView: View {
 
     // MARK: - Automatic trigger conditions
 
+    private var wifiStatusShort: String {
+        guard auxiliary.hasWiFiBaseline else { return "读取中" }
+        return auxiliary.isOnWiFi ? "Wi‑Fi 已连接" : "Wi‑Fi 未连接"
+    }
+
+    private var chargerStatusShort: String {
+        switch auxiliary.batteryState {
+        case .charging: return "正在充电"
+        case .full: return "已充满"
+        case .unplugged: return "未插电"
+        case .unknown: return "状态未知"
+        @unknown default: return "状态未知"
+        }
+    }
+
     private var triggerSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    Label("离开触发点 + Wi‑Fi 断开", systemImage: "checkmark.shield")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 6)
-                    Text("必须同时满足")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Theme.inset)
-                        .clipShape(Capsule())
-                        .fixedSize()
-                }
-                Text(auxiliary.baselineSummary(includingCharger: chargerSignalEnabled))
+            HStack(spacing: 12) {
+                Label("离开 + 断 Wi‑Fi", systemImage: "checkmark.shield")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Spacer(minLength: 8)
+                Text(wifiStatusShort)
                     .font(.footnote)
                     .foregroundStyle(Theme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .padding(.vertical, 2)
 
             Toggle(isOn: $chargerSignalEnabled) {
-                Label("还需拔掉充电器", systemImage: "bolt.slash")
+                HStack(spacing: 12) {
+                    Label("还需拔掉充电器", systemImage: "bolt.slash")
+                    Spacer(minLength: 8)
+                    if chargerSignalEnabled {
+                        Text(chargerStatusShort)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
             }
             .tint(Theme.controlTint)
         } header: {
             Text("触发条件")
-        } footer: {
-            Text("只断 Wi‑Fi 不提醒；2 分钟内断 Wi‑Fi 可补提醒。")
-        }
-    }
-
-    // MARK: - On-device privacy
-
-    private var privacyFooterSection: some View {
-        Section {
-            EmptyView()
-        } footer: {
-            Text("所有数据只保存在本机，无账号、无云同步。")
         }
     }
 }
