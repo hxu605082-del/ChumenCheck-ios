@@ -17,23 +17,28 @@ struct SettingsView: View {
     @AppStorage(PreferenceKeys.reminderWindowEnd) private var windowEnd = 22 * 60
     @AppStorage(PreferenceKeys.chargerSignalEnabled) private var chargerSignalEnabled = false
 
-    @State private var showingOnboarding = false
-
     var body: some View {
         NavigationStack {
             Form {
                 permissionSection
                 reminderSection
                 triggerSection
-                aboutSection
+                privacyFooterSection
             }
             .scrollContentBackground(.hidden)
             .background(Theme.pageBackground.ignoresSafeArea())
+            .listSectionSpacing(14)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
-            .fullScreenCover(isPresented: $showingOnboarding) {
-                OnboardingView(isReview: true)
-                    .environmentObject(coordinator)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsGuideView()
+                    } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .accessibilityLabel("规则与系统限制")
+                }
             }
             .task {
                 await notifications.refreshAuthorizationStatus()
@@ -235,8 +240,6 @@ struct SettingsView: View {
             }
         } header: {
             Text("提醒")
-        } footer: {
-            Text("提示音从当前音频输出播放；系统静音、专注模式与音量会影响声音与振动。")
         }
     }
 
@@ -273,27 +276,15 @@ struct SettingsView: View {
         } header: {
             Text("触发条件")
         } footer: {
-            Text("只断 Wi‑Fi 不提醒；离开后 2 分钟内断 Wi‑Fi 可补提醒。")
+            Text("只断 Wi‑Fi 不提醒；2 分钟内断 Wi‑Fi 可补提醒。")
         }
     }
 
-    // MARK: - On-device data and help
+    // MARK: - On-device privacy
 
-    private var aboutSection: some View {
+    private var privacyFooterSection: some View {
         Section {
-            NavigationLink {
-                SettingsGuideView()
-            } label: {
-                Label("规则与系统限制", systemImage: "info.circle")
-            }
-
-            Button {
-                showingOnboarding = true
-            } label: {
-                Label("重新查看三步引导", systemImage: "book")
-            }
-        } header: {
-            Text("本机与帮助")
+            EmptyView()
         } footer: {
             Text("所有数据只保存在本机，无账号、无云同步。")
         }
@@ -349,6 +340,9 @@ private struct ReminderWindowSettingsView: View {
 // MARK: - Rules and system limits
 
 private struct SettingsGuideView: View {
+    @EnvironmentObject private var coordinator: DepartureCoordinator
+    @State private var showingOnboarding = false
+
     private struct GuideTopic: Identifiable {
         let icon: String
         let title: String
@@ -422,6 +416,30 @@ private struct SettingsGuideView: View {
                 ForEach(Self.topics) { topic in
                     guideCard(topic)
                 }
+
+                Button {
+                    showingOnboarding = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Label("重新查看三步引导", systemImage: "book")
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.inkTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                            .strokeBorder(Theme.hairline.opacity(0.35), lineWidth: 0.5)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("重新查看三步引导")
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -432,6 +450,10 @@ private struct SettingsGuideView: View {
         .background(Theme.pageBackground.ignoresSafeArea())
         .navigationTitle("规则与系统限制")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $showingOnboarding) {
+            OnboardingView(isReview: true)
+                .environmentObject(coordinator)
+        }
     }
 
     private func guideCard(_ topic: GuideTopic) -> some View {
