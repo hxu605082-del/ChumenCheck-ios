@@ -209,6 +209,14 @@ struct SettingsView: View {
 
     private var triggerSection: some View {
         Section {
+            HStack(spacing: 12) {
+                Label("离开触发点 + Wi‑Fi 断开", systemImage: "checkmark.shield")
+                Spacer()
+                Text("必须同时满足")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+
             Toggle("还需拔掉充电器", isOn: $chargerSignalEnabled)
                 .tint(Theme.controlTint)
             Text(auxiliary.baselineSummary)
@@ -218,7 +226,7 @@ struct SettingsView: View {
         } header: {
             Text("自动提醒条件")
         } footer: {
-            Text("默认在“离开触发点 + Wi‑Fi 断开”同时满足时才提醒；开启上面的开关后还需拔掉充电器，三者缺一不提醒。离开后 2 分钟内断开 Wi‑Fi 可补提醒；App 被挂起时可能错过，建议先断 Wi‑Fi 再出门。Wi‑Fi 只判断连接状态，不识别具体网络。")
+            Text("只断 Wi‑Fi 或只拔充电器都不会单独提醒。开启“还需拔掉充电器”后，还要拔掉充电器才提醒，三者缺一不可。离开后 2 分钟内断开 Wi‑Fi 可补提醒；App 被挂起或强退可能错过，建议先断 Wi‑Fi 再出门。")
         }
     }
 
