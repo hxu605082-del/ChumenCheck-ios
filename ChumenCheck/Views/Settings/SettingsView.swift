@@ -63,6 +63,10 @@ struct SettingsView: View {
                 case .success:
                     backupMessage = "备份已导出到“文件”。"
                 case .failure(let error):
+                    let nsError = error as NSError
+                    if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+                        return
+                    }
                     backupMessage = "导出失败：\(error.localizedDescription)"
                 }
             }
