@@ -27,9 +27,10 @@ final class DepartureCoordinator: ObservableObject {
         let detectedAt: Date
     }
     private var pendingExit: PendingExit?
+    private var pendingExpiryTask: Task<Void, Never>?
     private var lastExitAt: Date?
     private var lastWelcomeAt: Date?
-    private var lastWelcomePlaceID: UUID?
+    private var statusRevision = 0
 
     private let stateStore = CheckStateStore.shared
     private let notifications = NotificationService.shared
@@ -146,7 +147,7 @@ final class DepartureCoordinator: ObservableObject {
     /// welcome notice. The checklist is reset to "未核对" by clearing the
     /// active session; there is no separate persisted tick state.
     private func completeReturn(place: TriggerPlace, at date: Date) {
-        pendingExit = nil
+        clearPendingExit()
         lastExitAt = nil
 
         if let active = activeSession {
@@ -168,8 +169,14 @@ final class DepartureCoordinator: ObservableObject {
     /// same-place automatic checks, or a previous-process manual check at home.
     func handleRegionStateDeterminedInside(placeID: UUID) {
         guard let place = fetchPlace(id: placeID), place.isEnabled else { return }
-        // A state query says we are inside, so any waiting exit is stale.
-        pendingExit = nil
+        // This answers a state query, not a real entry. Do not clear a pending
+        // exit here: the query may have been sent before the exit callback and
+        // arrive late with a stale "inside" answer.
+        if let active = activeSession, !active.isFinished {
+            // Do not let a later Wi‑Fi reconnect wipe a check the user is
+            // filling in just because an earlier state query said "inside".
+            lastExitAt = nil
+        }
         guard let active = activeSession,
               active.startedAt < processStartedAt,
               active.placeID == nil || active.placeID == placeID
@@ -187,11 +194,11 @@ final class DepartureCoordinator: ObservableObject {
     func handleRegionExit(placeID: UUID) {
         guard let place = fetchPlace(id: placeID), place.isEnabled else { return }
         let now = Date()
-        pendingExit = nil
+        clearPendingExit()
 
         // Leaving one circle while still inside another enabled circle is not
         // a departure from the user's managed area and must not remind.
-        guard knownInsidePlace() == nil else {
+        guard knownInsidePlace(excluding: place.id) == nil else {
             updateStatus(
                 "检测到离开\(place.name)，但仍位于其他触发点内，本次不提醒。",
                 date: now
@@ -200,8 +207,6 @@ final class DepartureCoordinator: ObservableObject {
         }
 
         lastExitAt = now
-        lastWelcomeAt = nil
-        lastWelcomePlaceID = nil
 
         guard ReminderWindow.allows(date: now) else {
             updateStatus(
@@ -219,6 +224,7 @@ final class DepartureCoordinator: ObservableObject {
                 placeName: place.name,
                 detectedAt: now
             )
+            armPendingExpiry(for: now)
             updateStatus(pendingStatus(for: place.name), date: now)
         }
     }
@@ -245,6 +251,11 @@ final class DepartureCoordinator: ObservableObject {
                   let lastExitAt,
                   date.timeIntervalSince(lastExitAt) <= welcomeContextWindow
             else { return }
+            if let active = activeSession, !active.isFinished {
+                // A reconnect must never discard a check the user is ticking.
+                self.lastExitAt = nil
+                return
+            }
             completeReturn(place: place, at: date)
         }
     }
@@ -285,9 +296,9 @@ final class DepartureCoordinator: ObservableObject {
             expirePendingIfNeeded(at: date)
             return
         }
-        guard knownInsidePlace() == nil else { return }
+        guard knownInsidePlace(excluding: pending.placeID) == nil else { return }
         guard ReminderWindow.allows(date: date) else {
-            pendingExit = nil
+            clearPendingExit()
             updateStatus(
                 "离开\(pending.placeName)后等待期间已超出提醒时段，本次未提醒。",
                 date: date
@@ -298,18 +309,41 @@ final class DepartureCoordinator: ObservableObject {
             updateStatus(pendingStatus(for: pending.placeName), date: date)
             return
         }
-        pendingExit = nil
+        guard let place = fetchPlace(id: pending.placeID), place.isEnabled else {
+            clearPendingExit()
+            updateStatus("等待中的触发点已被删除或暂停，本次未提醒。", date: date)
+            return
+        }
+        clearPendingExit()
         triggerAutomaticDeparture(
             trigger: .geofence,
-            place: fetchPlace(id: pending.placeID),
+            place: place,
             date: date
         )
+    }
+
+    private func armPendingExpiry(for detectedAt: Date) {
+        pendingExpiryTask?.cancel()
+        let window = pendingExitWindow
+        pendingExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((window + 0.5) * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            guard let pending = self.pendingExit,
+                  pending.detectedAt == detectedAt else { return }
+            self.expirePendingIfNeeded(at: Date())
+        }
+    }
+
+    private func clearPendingExit() {
+        pendingExit = nil
+        pendingExpiryTask?.cancel()
+        pendingExpiryTask = nil
     }
 
     private func expirePendingIfNeeded(at date: Date) {
         guard let pending = pendingExit,
               date.timeIntervalSince(pending.detectedAt) > pendingExitWindow else { return }
-        pendingExit = nil
+        clearPendingExit()
         // Do not overwrite an active check's completion message.
         if activeSession == nil {
             updateStatus(
@@ -321,14 +355,14 @@ final class DepartureCoordinator: ObservableObject {
 
     private func postWelcome(place: TriggerPlace, at date: Date) {
         guard UserDefaults.standard.bool(forKey: PreferenceKeys.welcomeBackEnabled) else { return }
+        // One welcome per trip: overlapping circles or a quick boundary
+        // bounce must not chime twice, even if the place ID changes.
         if let lastWelcomeAt,
-           let lastWelcomePlaceID,
-           lastWelcomePlaceID == place.id,
            date.timeIntervalSince(lastWelcomeAt) < welcomeDedupeWindow {
             return
         }
         lastWelcomeAt = date
-        lastWelcomePlaceID = place.id
+        let revisionAtPost = statusRevision
         let soundEnabled = UserDefaults.standard.bool(forKey: PreferenceKeys.notificationSoundEnabled)
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -338,7 +372,7 @@ final class DepartureCoordinator: ObservableObject {
             )
             // A newer return may have replaced this welcome while the
             // notification was being scheduled; do not overwrite its status.
-            guard self.lastWelcomeAt == date else { return }
+            guard self.lastWelcomeAt == date, self.statusRevision == revisionAtPost else { return }
             switch result {
             case .notAuthorized:
                 self.updateStatus(
@@ -353,9 +387,9 @@ final class DepartureCoordinator: ObservableObject {
         }
     }
 
-    private func knownInsidePlace() -> TriggerPlace? {
+    private func knownInsidePlace(excluding excludedPlaceID: UUID? = nil) -> TriggerPlace? {
         fetchPlaces().first { place in
-            guard place.isEnabled else { return false }
+            guard place.isEnabled, place.id != excludedPlaceID else { return false }
             let identifier = RegionMonitoringManager.regionIdentifier(for: place.id)
             return regions.regionStates[identifier] == .inside
         }
@@ -894,6 +928,7 @@ final class DepartureCoordinator: ObservableObject {
     }
 
     private func updateStatus(_ message: String, date: Date) {
+        statusRevision += 1
         lastEventMessage = message
         lastEventDate = date
         stateStore.saveLastEvent(message: message, date: date)
