@@ -25,7 +25,7 @@ struct SettingsView: View {
                 permissionSection
                 reminderSection
                 triggerSection
-                privacySection
+                aboutSection
             }
             .scrollContentBackground(.hidden)
             .background(Theme.pageBackground.ignoresSafeArea())
@@ -66,79 +66,112 @@ struct SettingsView: View {
         }
     }
 
+    private var notificationActionHint: String {
+        notifications.authorizationStatus == .notDetermined ? "轻点请求通知权限" : "轻点前往系统设置"
+    }
+
+    private var locationActionHint: String {
+        switch regions.authorizationStatus {
+        case .notDetermined, .authorizedWhenInUse:
+            return "轻点请求定位“始终允许”"
+        case .authorizedAlways, .denied, .restricted:
+            return "轻点前往系统设置"
+        @unknown default:
+            return "轻点前往系统设置"
+        }
+    }
+
     private func statusColor(_ allowed: Bool, _ denied: Bool) -> Color {
         if allowed { return Theme.accent }
         if denied { return Theme.warningDot }
         return Theme.inkSecondary
     }
 
+    private func permissionRow(
+        title: String,
+        systemImage: String,
+        status: String,
+        color: Color
+    ) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: systemImage)
+            Spacer(minLength: 8)
+            Text(status)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(color)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.inkTertiary)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func handleNotificationTap() {
+        if notifications.authorizationStatus == .notDetermined {
+            Task { await coordinator.requestNotificationPermission() }
+        } else {
+            coordinator.openSystemSettings()
+        }
+    }
+
+    private func handleLocationTap() {
+        switch regions.authorizationStatus {
+        case .notDetermined, .authorizedWhenInUse:
+            coordinator.requestLocationProtection()
+        case .authorizedAlways, .denied, .restricted:
+            coordinator.openSystemSettings()
+        @unknown default:
+            coordinator.openSystemSettings()
+        }
+    }
+
     private var permissionSection: some View {
         Section {
-            HStack(spacing: 12) {
-                Label("通知", systemImage: "bell")
-                Spacer()
-                Text(notificationStatusTitle)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(
-                        statusColor(
-                            notifications.authorizationStatus == .authorized,
-                            notifications.authorizationStatus == .denied
-                        )
+            Button {
+                handleNotificationTap()
+            } label: {
+                permissionRow(
+                    title: "通知",
+                    systemImage: "bell",
+                    status: notificationStatusTitle,
+                    color: statusColor(
+                        notifications.authorizationStatus == .authorized,
+                        notifications.authorizationStatus == .denied
                     )
+                )
             }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("通知，\(notificationStatusTitle)")
+            .accessibilityHint(notificationActionHint)
 
-            switch notifications.authorizationStatus {
-            case .notDetermined:
-                Button {
-                    Task { await coordinator.requestNotificationPermission() }
-                } label: {
-                    Label("允许通知", systemImage: "bell.fill")
-                }
-            case .denied:
-                Button {
-                    coordinator.openSystemSettings()
-                } label: {
-                    Label("去系统设置开启通知", systemImage: "gearshape")
-                }
-            default:
-                EmptyView()
-            }
-
-            HStack(spacing: 12) {
-                Label("定位与区域监测", systemImage: "location")
-                Spacer()
-                Text(locationStatusTitle)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(
-                        statusColor(
-                            regions.authorizationStatus == .authorizedAlways,
-                            regions.authorizationStatus == .denied || regions.authorizationStatus == .restricted
-                        )
+            Button {
+                handleLocationTap()
+            } label: {
+                permissionRow(
+                    title: "定位与区域监测",
+                    systemImage: "location",
+                    status: locationStatusTitle,
+                    color: statusColor(
+                        regions.authorizationStatus == .authorizedAlways,
+                        regions.authorizationStatus == .denied || regions.authorizationStatus == .restricted
                     )
+                )
             }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("定位与区域监测，\(locationStatusTitle)")
+            .accessibilityHint(locationActionHint)
 
-            switch regions.authorizationStatus {
-            case .notDetermined:
+            // Only the "While Using" state needs a second way out: tapping the
+            // row above asks for Always, this compact row opens system Settings.
+            if regions.authorizationStatus == .authorizedWhenInUse {
                 Button {
-                    coordinator.requestLocationProtection()
-                } label: {
-                    Label("开启区域监测", systemImage: "location.fill")
-                }
-            case .authorizedWhenInUse:
-                Button {
-                    coordinator.requestLocationProtection()
-                } label: {
-                    Label("请求“始终允许”", systemImage: "location.fill")
-                }
-                Button("打开系统设置") {
                     coordinator.openSystemSettings()
+                } label: {
+                    Label("打开系统设置", systemImage: "gearshape")
                 }
-            case .denied, .restricted:
-                Button("打开系统设置") {
-                    coordinator.openSystemSettings()
-                }
-            default:
-                EmptyView()
             }
 
             if let error = regions.monitoringError {
@@ -149,36 +182,38 @@ struct SettingsView: View {
             }
         } header: {
             Text("权限")
-        } footer: {
-            Text("需要通知与定位“始终允许”；拒绝后仍可手动核对。上滑强退后 iOS 不会自动唤起。")
         }
     }
 
-    // MARK: - Reminder (sound, haptics, optional time window)
+    // MARK: - Reminder style
 
-    private var windowNote: String {
-        let behavior = "时段外自动离开不提醒、不计统计；手动核对不受限。"
-        if windowStart == windowEnd {
-            return "开始与结束相同，视为全天允许提醒。"
-        }
+    private var windowSummary: String {
+        guard windowEnabled else { return "已关闭" }
+        if windowStart == windowEnd { return "全天" }
         if windowStart > windowEnd {
-            return "跨午夜：从 \(ReminderWindow.format(minutes: windowStart)) 到次日 \(ReminderWindow.format(minutes: windowEnd)) 允许提醒。\(behavior)"
+            return "\(ReminderWindow.format(minutes: windowStart))–次日 \(ReminderWindow.format(minutes: windowEnd))"
         }
-        return behavior
+        return "\(ReminderWindow.format(minutes: windowStart))–\(ReminderWindow.format(minutes: windowEnd))"
     }
 
     private var reminderSection: some View {
         Section {
-            Toggle("允许通知提示音", isOn: $soundEnabled)
-                .tint(Theme.controlTint)
+            Toggle(isOn: $soundEnabled) {
+                Label("通知提示音", systemImage: "bell")
+            }
+            .tint(Theme.controlTint)
 
-            Toggle("回到地点时欢迎回来", isOn: $welcomeBackEnabled)
-                .tint(Theme.controlTint)
+            Toggle(isOn: $welcomeBackEnabled) {
+                Label("欢迎回来提示", systemImage: "house")
+            }
+            .tint(Theme.controlTint)
 
-            Picker("触感强度", selection: $hapticStrength) {
+            Picker(selection: $hapticStrength) {
                 ForEach(HapticStrength.allCases) { strength in
                     Text(strength.title).tag(strength.rawValue)
                 }
+            } label: {
+                Label("触感强度", systemImage: "hand.tap")
             }
             .pickerStyle(.menu)
             .onChange(of: hapticStrength) { _, newValue in
@@ -187,21 +222,21 @@ struct SettingsView: View {
                 }
             }
 
-            Toggle("只在出门时段提醒", isOn: $windowEnabled)
-                .tint(Theme.controlTint)
-
-            if windowEnabled {
-                TimeOfDayPicker(title: "开始", minutes: $windowStart)
-                TimeOfDayPicker(title: "结束", minutes: $windowEnd)
-                Text(windowNote)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            NavigationLink {
+                ReminderWindowSettingsView()
+            } label: {
+                HStack(spacing: 12) {
+                    Label("出门时段", systemImage: "clock")
+                    Spacer(minLength: 8)
+                    Text(windowSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
         } header: {
             Text("提醒")
         } footer: {
-            Text("提示音默认开启；连接耳机时从耳机播放，受静音、专注模式、系统音量与通知设置影响。欢迎回来按地点名提示（如“欢迎回家”），同一趟只提示一次。触感仅作用于 App 内。")
+            Text("提示音从当前音频输出播放；系统静音、专注模式与音量会影响声音与振动。")
         }
     }
 
@@ -209,40 +244,232 @@ struct SettingsView: View {
 
     private var triggerSection: some View {
         Section {
-            HStack(spacing: 12) {
-                Label("离开触发点 + Wi‑Fi 断开", systemImage: "checkmark.shield")
-                Spacer()
-                Text("必须同时满足")
-                    .font(.caption.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    Label("离开触发点 + Wi‑Fi 断开", systemImage: "checkmark.shield")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    Spacer(minLength: 6)
+                    Text("必须同时满足")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.inkSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Theme.inset)
+                        .clipShape(Capsule())
+                        .fixedSize()
+                }
+                Text(auxiliary.baselineSummary)
+                    .font(.footnote)
                     .foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.vertical, 2)
 
-            Toggle("还需拔掉充电器", isOn: $chargerSignalEnabled)
-                .tint(Theme.controlTint)
-            Text(auxiliary.baselineSummary)
-                .font(.footnote)
-                .foregroundStyle(Theme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: $chargerSignalEnabled) {
+                Label("还需拔掉充电器", systemImage: "bolt.slash")
+            }
+            .tint(Theme.controlTint)
         } header: {
-            Text("自动提醒条件")
+            Text("触发条件")
         } footer: {
-            Text("只断 Wi‑Fi 或只拔充电器都不会单独提醒。开启“还需拔掉充电器”后，还要拔掉充电器才提醒，三者缺一不可。离开后 2 分钟内断开 Wi‑Fi 可补提醒；App 被挂起或强退可能错过，建议先断 Wi‑Fi 再出门。")
+            Text("只断 Wi‑Fi 不提醒；离开后 2 分钟内断 Wi‑Fi 可补提醒。")
         }
     }
 
-    // MARK: - Local-only privacy
+    // MARK: - On-device data and help
 
-    private var privacySection: some View {
+    private var aboutSection: some View {
         Section {
+            NavigationLink {
+                SettingsGuideView()
+            } label: {
+                Label("规则与系统限制", systemImage: "info.circle")
+            }
+
             Button {
                 showingOnboarding = true
             } label: {
                 Label("重新查看三步引导", systemImage: "book")
             }
         } header: {
-            Text("本机数据")
+            Text("本机与帮助")
         } footer: {
-            Text("清单、地点、历史与统计只保存在本机。无账号、无云同步、无第三方 SDK。")
+            Text("所有数据只保存在本机，无账号、无云同步。")
+        }
+    }
+}
+
+// MARK: - Time window subpage
+
+private struct ReminderWindowSettingsView: View {
+    @AppStorage(PreferenceKeys.reminderWindowEnabled) private var windowEnabled = false
+    @AppStorage(PreferenceKeys.reminderWindowStart) private var windowStart = 7 * 60
+    @AppStorage(PreferenceKeys.reminderWindowEnd) private var windowEnd = 22 * 60
+
+    private var windowNote: String {
+        if windowStart == windowEnd {
+            return "开始与结束相同，视为全天允许提醒。"
+        }
+        if windowStart > windowEnd {
+            return "跨午夜：从 \(ReminderWindow.format(minutes: windowStart)) 到次日 \(ReminderWindow.format(minutes: windowEnd)) 允许提醒。"
+        }
+        return ""
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $windowEnabled) {
+                    Label("只在出门时段提醒", systemImage: "clock")
+                }
+                .tint(Theme.controlTint)
+
+                if windowEnabled {
+                    TimeOfDayPicker(title: "开始", minutes: $windowStart)
+                    TimeOfDayPicker(title: "结束", minutes: $windowEnd)
+                    if !windowNote.isEmpty {
+                        Text(windowNote)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } footer: {
+                Text("时段外自动离开不提醒、不计统计；手动核对不受限。离开后等待 Wi‑Fi 断开期间如果跨出时段，本次也不会提醒。")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.pageBackground.ignoresSafeArea())
+        .navigationTitle("出门时段")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Rules and system limits
+
+private struct SettingsGuideView: View {
+    private struct GuideTopic: Identifiable {
+        let icon: String
+        let title: String
+        let points: [String]
+        var id: String { title }
+    }
+
+    private static let topics: [GuideTopic] = [
+        GuideTopic(
+            icon: "checkmark.shield",
+            title: "自动提醒条件",
+            points: [
+                "必须同时满足：离开已启用的触发点 + Wi‑Fi 断开。只断 Wi‑Fi、人还在范围内，不提醒。",
+                "离开时 Wi‑Fi 仍连接，会等待 2 分钟；期间断开 Wi‑Fi 可补提醒。App 被挂起或强退后，系统不保证还能收到 Wi‑Fi 断开事件，可能错过，建议先断 Wi‑Fi 再出门。",
+                "Wi‑Fi 只按系统网络路径判断：不再通过 Wi‑Fi 联网即视为断开，不识别具体网络；蜂窝可以保持连接。"
+            ]
+        ),
+        GuideTopic(
+            icon: "bolt.slash",
+            title: "拔掉充电器与出门时段",
+            points: [
+                "开启“还需拔掉充电器”后，还要同时处于未插电状态，三者缺一才不提醒；只拔充电器不会单独触发。设备无法读取充电状态时，这一条件不会满足。",
+                "开启“只在出门时段提醒”后，时段外自动离开不提醒、不计统计；手动核对不受限。离开后等待 Wi‑Fi 断开期间如果跨出时段，本次也不会提醒。"
+            ]
+        ),
+        GuideTopic(
+            icon: "bell",
+            title: "提示音、耳机与触感",
+            points: [
+                "提示音默认开启：离开用上行双音，欢迎回来用下行双音。",
+                "声音从当前音频输出播放，连接耳机时从耳机响；静音开关、专注模式、系统音量与通知设置可能压制声音。",
+                "触感强度只作用于 App 内；锁屏或后台通知的振动由系统决定。"
+            ]
+        ),
+        GuideTopic(
+            icon: "house",
+            title: "欢迎回来",
+            points: [
+                "回到触发点，或满足条件的 Wi‑Fi 重连，会按地点名提示：家 → 欢迎回家、宿舍 → 欢迎回宿舍、公司 → 欢迎回公司，其他名称 → 欢迎回{地点名}。",
+                "欢迎后清单重置为“未核对”。同一趟 120 秒内只提示一次；关闭“欢迎回来提示”后仍会重置清单，只是不发欢迎通知。"
+            ]
+        ),
+        GuideTopic(
+            icon: "timer",
+            title: "Apple Watch 与后台",
+            points: [
+                "在 iPhone 的 Watch App → 通知 → 出门核对，打开“镜像我的 iPhone”。只有 iPhone 锁屏、手表戴在腕上且已解锁、未开专注或睡眠模式时，系统才会把通知镜像到手表；App 无法绕过这些开关。",
+                "App 在后台或锁屏时不能自动抢前台，只能点通知进入核对页；用户主动上滑强退后，iOS 不会自动唤起。"
+            ]
+        ),
+        GuideTopic(
+            icon: "lock.shield",
+            title: "权限与数据",
+            points: [
+                "自动提醒需要通知权限与定位“始终允许”。拒绝后仍可手动核对。",
+                "清单、地点、历史与统计只保存在本机，无账号、无云同步、无第三方 SDK。"
+            ]
+        )
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("这里说明自动提醒如何判断，以及 iOS 会怎样影响提示音和手表通知。")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 2)
+
+                ForEach(Self.topics) { topic in
+                    guideCard(topic)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.pageBackground.ignoresSafeArea())
+        .navigationTitle("规则与系统限制")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func guideCard(_ topic: GuideTopic) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: topic.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                Text(topic.title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(topic.points, id: \.self) { point in
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle()
+                            .fill(Theme.inkTertiary)
+                            .frame(width: 3, height: 3)
+                            .padding(.top, 7)
+                            .accessibilityHidden(true)
+                        Text(point)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .strokeBorder(Theme.hairline.opacity(0.35), lineWidth: 0.5)
         }
     }
 }
