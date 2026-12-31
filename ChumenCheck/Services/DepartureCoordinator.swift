@@ -211,7 +211,7 @@ final class DepartureCoordinator: ObservableObject {
             return
         }
 
-        if departureConditionsMet() {
+        if departureConditionsMet {
             triggerAutomaticDeparture(trigger: .geofence, place: place, date: now)
         } else {
             pendingExit = PendingExit(
@@ -294,7 +294,7 @@ final class DepartureCoordinator: ObservableObject {
             )
             return
         }
-        guard departureConditionsMet() else {
+        guard departureConditionsMet else {
             updateStatus(pendingStatus(for: pending.placeName), date: date)
             return
         }
