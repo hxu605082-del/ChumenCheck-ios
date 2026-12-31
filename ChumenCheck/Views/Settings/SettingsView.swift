@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 import CoreLocation
+import UniformTypeIdentifiers
 
 @MainActor
 struct SettingsView: View {
@@ -17,12 +18,20 @@ struct SettingsView: View {
     @AppStorage(PreferenceKeys.reminderWindowEnd) private var windowEnd = 22 * 60
     @AppStorage(PreferenceKeys.chargerSignalEnabled) private var chargerSignalEnabled = false
 
+    @State private var exportDocument: BackupDocument?
+    @State private var isExporting = false
+    @State private var isImporting = false
+    @State private var pendingBackup: ChumenBackup?
+    @State private var showingImportConfirmation = false
+    @State private var backupMessage: String?
+
     var body: some View {
         NavigationStack {
             Form {
                 permissionSection
                 reminderSection
                 triggerSection
+                backupSection
             }
             .scrollContentBackground(.hidden)
             .background(Theme.pageBackground.ignoresSafeArea())
@@ -42,6 +51,55 @@ struct SettingsView: View {
             .task {
                 await notifications.refreshAuthorizationStatus()
                 coordinator.refreshRegions()
+            }
+            .fileExporter(
+                isPresented: $isExporting,
+                document: exportDocument,
+                contentType: .json,
+                defaultFilename: backupFilename
+            ) { result in
+                exportDocument = nil
+                switch result {
+                case .success:
+                    backupMessage = "备份已导出到“文件”。"
+                case .failure(let error):
+                    backupMessage = "导出失败：\(error.localizedDescription)"
+                }
+            }
+            .fileImporter(
+                isPresented: $isImporting,
+                allowedContentTypes: [.json]
+            ) { result in
+                handleImportResult(result)
+            }
+            .confirmationDialog(
+                "导入备份？",
+                isPresented: $showingImportConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("覆盖当前数据", role: .destructive) {
+                    applyPendingBackup()
+                }
+                Button("取消", role: .cancel) {
+                    pendingBackup = nil
+                }
+            } message: {
+                if let backup = pendingBackup {
+                    Text("将用备份替换本机的 \(backup.items.count) 件物品、\(backup.places.count) 个地点和 \(backup.records.count) 条历史，并恢复备份里的提醒设置；正在进行的核对会被取消。")
+                }
+            }
+            .alert(
+                "备份与恢复",
+                isPresented: Binding(
+                    get: { backupMessage != nil },
+                    set: { if !$0 { backupMessage = nil } }
+                )
+            ) {
+                Button("好", role: .cancel) {
+                    backupMessage = nil
+                }
+            } message: {
+                Text(backupMessage ?? "")
             }
         }
     }
@@ -291,6 +349,82 @@ struct SettingsView: View {
             Text("触发条件")
         }
     }
+
+    // MARK: - Local backup
+
+    private var backupFilename: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "出门核对备份-\(formatter.string(from: Date()))"
+    }
+
+    private var backupSection: some View {
+        Section {
+            Button {
+                exportBackup()
+            } label: {
+                Label("导出备份", systemImage: "square.and.arrow.up")
+            }
+
+            Button {
+                isImporting = true
+            } label: {
+                Label("导入备份", systemImage: "square.and.arrow.down")
+            }
+        } header: {
+            Text("备份与恢复")
+        }
+    }
+
+    private func exportBackup() {
+        do {
+            let data = try BackupService.exportData()
+            exportDocument = BackupDocument(data: data)
+            isExporting = true
+        } catch {
+            backupMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func handleImportResult(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            let nsError = error as NSError
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+                return
+            }
+            backupMessage = "导入失败：\(error.localizedDescription)"
+        case .success(let url):
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let data = try Data(contentsOf: url)
+                pendingBackup = try BackupService.decode(data)
+                showingImportConfirmation = true
+            } catch {
+                backupMessage = "导入失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func applyPendingBackup() {
+        guard let backup = pendingBackup else { return }
+        do {
+            let counts = try BackupService.restore(backup)
+            pendingBackup = nil
+            coordinator.handleBackupRestore(
+                itemCount: counts.items,
+                placeCount: counts.places,
+                recordCount: counts.records
+            )
+            backupMessage = "已恢复 \(counts.items) 件物品、\(counts.places) 个地点、\(counts.records) 条历史。"
+        } catch {
+            backupMessage = "导入失败：\(error.localizedDescription)"
+        }
+    }
 }
 
 // MARK: - Time window subpage
@@ -400,7 +534,8 @@ private struct SettingsGuideView: View {
             title: "权限与数据",
             points: [
                 "自动提醒需要通知权限与定位“始终允许”。拒绝后仍可手动核对。",
-                "清单、地点、历史与统计只保存在本机，无账号、无云同步、无第三方 SDK。"
+                "清单、地点、历史与统计只保存在本机，无账号、无云同步、无第三方 SDK。",
+                "导出备份只会写入你在“文件”里选择的位置；导入只读取你选择的备份文件，不会上传。"
             ]
         )
     ]
@@ -495,6 +630,28 @@ private struct SettingsGuideView: View {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .strokeBorder(Theme.hairline.opacity(0.35), lineWidth: 0.5)
         }
+    }
+}
+
+private struct BackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    static var writableContentTypes: [UTType] { [.json] }
+
+    var data: Data
+
+    init(data: Data = Data()) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 

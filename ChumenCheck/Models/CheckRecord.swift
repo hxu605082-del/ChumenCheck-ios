@@ -29,6 +29,7 @@ enum CheckTrigger: String, Codable {
 enum CheckFinishReason: String, Codable {
     case allChecked
     case markedAllFromNotification
+    case markedAllInApp
     case timedOut
     case dismissed
     case replaced
@@ -37,6 +38,7 @@ enum CheckFinishReason: String, Codable {
         switch self {
         case .allChecked: return "逐项勾完"
         case .markedAllFromNotification: return "回复“都带了”"
+        case .markedAllInApp: return "全部带上"
         case .timedOut: return "15 秒超时自动收起"
         case .dismissed: return "主动收起"
         case .replaced: return "被下一次核对替换"

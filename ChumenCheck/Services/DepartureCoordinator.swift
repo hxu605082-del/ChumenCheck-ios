@@ -421,6 +421,7 @@ final class DepartureCoordinator: ObservableObject {
         if active.isFinished {
             let confirmed = active.finishReason == .allChecked
                 || active.finishReason == .markedAllFromNotification
+                || active.finishReason == .markedAllInApp
             guard confirmed,
                   let finishedAt = active.finishedAt,
                   date.timeIntervalSince(finishedAt) < recentConfirmedSuppression
@@ -700,26 +701,59 @@ final class DepartureCoordinator: ObservableObject {
         HapticService.arrival()
     }
 
-    private func markAllPacked(sessionID: UUID) {
+    /// Called after a backup replaces the local checklist, places, history and
+    /// preferences. Any live check/waiting exit belongs to the old data and
+    /// must be discarded; regions are re-synchronised from the restored places.
+    func handleBackupRestore(itemCount: Int, placeCount: Int, recordCount: Int) {
+        if let active = activeSession {
+            notifications.removeNotification(sessionID: active.id)
+        }
+        notifications.removeWelcomeNotification()
+        clearPendingExit()
+        activeSession = nil
+        stateStore.saveActive(nil)
+        isCheckPresented = false
+        lastExitAt = nil
+        refreshRegions()
+        updateStatus(
+            "已从备份恢复 \(itemCount) 件物品、\(placeCount) 个地点、\(recordCount) 条历史。",
+            date: Date()
+        )
+    }
+
+    /// In-app "全部带上" on the check page. It reuses the same completion
+    /// path as the notification action but records a separate finish reason.
+    func markAllPackedFromCheckPage(sessionID: UUID) {
+        markAllPacked(sessionID: sessionID, inApp: true)
+    }
+
+    private func markAllPacked(sessionID: UUID, inApp: Bool = false) {
         guard var session = activeSession, session.id == sessionID else { return }
-        if session.finishReason == .allChecked {
-            // A late duplicate action must not rewrite an explicit all-checked
-            // finish into a notification confirmation.
-            notifications.removeNotification(sessionID: session.id)
-            return
+        if session.isFinished {
+            switch session.finishReason ?? .dismissed {
+            case .allChecked, .markedAllFromNotification, .markedAllInApp:
+                // A late duplicate action must not rewrite an explicit
+                // all-checked finish into another confirmation type.
+                notifications.removeNotification(sessionID: session.id)
+                return
+            case .timedOut, .dismissed, .replaced:
+                // A timed-out/dismissed check can still be confirmed from its
+                // notification action; fall through and persist the update.
+                break
+            }
         }
         session.checkedIDs = Set(session.items.map(\.id))
         session.finishedAt = Date()
-        session.finishReason = .markedAllFromNotification
+        session.finishReason = inApp ? .markedAllInApp : .markedAllFromNotification
 
         activeSession = session
         stateStore.saveActive(session)
         notifications.removeNotification(sessionID: session.id)
         if persistRecord(for: session) {
-            updateStatus(
-                "已回复“都带了”：\(session.items.count) 件全部确认带上。",
-                date: Date()
-            )
+            let message = inApp
+                ? "已在核对页选择“全部带上”：\(session.items.count) 件全部确认带上。"
+                : "已回复“都带了”：\(session.items.count) 件全部确认带上。"
+            updateStatus(message, date: Date())
         }
     }
 

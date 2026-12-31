@@ -125,17 +125,36 @@ struct CheckView: View {
 
     private func progress(_ session: ActiveCheck) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(session.checkedCount)")
-                    .font(.system(size: tallySize, weight: .bold).monospacedDigit())
-                    .foregroundStyle(Theme.ink)
-                Text("/ \(session.items.count)")
-                    .font(.system(size: tallyUnitSize, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Theme.inkSecondary)
+            HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("\(session.checkedCount)")
+                        .font(.system(size: tallySize, weight: .bold).monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                    Text("/ \(session.items.count)")
+                        .font(.system(size: tallyUnitSize, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Theme.inkSecondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("核对进度")
+                .accessibilityValue("已确认 \(session.checkedCount) 件，共 \(session.items.count) 件")
+
+                Spacer(minLength: 8)
+
+                if !session.isFinished {
+                    Button {
+                        coordinator.markAllPackedFromCheckPage(sessionID: session.id)
+                        HapticService.success()
+                        interactionToken += 1
+                    } label: {
+                        Label("全部带上", systemImage: "checkmark.circle")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.accent)
+                    .controlSize(.large)
+                    .accessibilityHint("把全部物品标记为已带，完成本次核对")
+                }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("核对进度")
-            .accessibilityValue("已确认 \(session.checkedCount) 件，共 \(session.items.count) 件")
             ProgressView(value: Double(session.checkedCount), total: Double(max(session.items.count, 1)))
                 .tint(Theme.accent)
                 .accessibilityHidden(true)
