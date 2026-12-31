@@ -137,9 +137,14 @@ final class AuxiliarySignalMonitor: NSObject, ObservableObject {
         }
     }
 
-    /// One compact baseline line for Settings; the rows stay short instead of
-    /// repeating a full sentence under each optional signal.
+    /// One compact baseline line for Settings; the charger part is only
+    /// appended when the optional third condition is enabled, so the line
+    /// never implies charging is required by default.
     var baselineSummary: String {
+        baselineSummary(includingCharger: true)
+    }
+
+    func baselineSummary(includingCharger: Bool) -> String {
         let wifi: String
         if !hasWiFiBaseline {
             wifi = "Wi‑Fi 读取中"
@@ -154,6 +159,9 @@ final class AuxiliarySignalMonitor: NSObject, ObservableObject {
         case .unknown: power = "充电状态未知"
         @unknown default: power = "充电状态未知"
         }
-        return "当前：\(wifi) · \(power)"
+        if includingCharger {
+            return "当前：\(wifi) · \(power)"
+        }
+        return "当前：\(wifi)"
     }
 }

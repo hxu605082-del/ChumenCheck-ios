@@ -259,7 +259,7 @@ struct SettingsView: View {
                         .clipShape(Capsule())
                         .fixedSize()
                 }
-                Text(auxiliary.baselineSummary)
+                Text(auxiliary.baselineSummary(includingCharger: chargerSignalEnabled))
                     .font(.footnote)
                     .foregroundStyle(Theme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
