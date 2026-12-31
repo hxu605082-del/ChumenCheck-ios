@@ -149,7 +149,7 @@ final class AuxiliarySignalMonitor: NSObject, ObservableObject {
         if !hasWiFiBaseline {
             wifi = "Wi‑Fi 读取中"
         } else {
-            wifi = isOnWiFi ? "Wi‑Fi 已连接" : "当前非 Wi‑Fi"
+            wifi = isOnWiFi ? "Wi‑Fi 已连接" : "Wi‑Fi 未连接"
         }
         let power: String
         switch batteryState {
