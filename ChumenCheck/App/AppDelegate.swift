@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        PreferenceKeys.registerDefaults()
         PersistenceController.shared.seedDefaultsIfNeeded()
         UNUserNotificationCenter.current().delegate = self
         DepartureCoordinator.shared.start()
@@ -20,7 +21,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        guard notification.request.content.categoryIdentifier == NotificationService.categoryIdentifier else {
+        let supportedCategories: Set<String> = [
+            NotificationService.categoryIdentifier,
+            NotificationService.welcomeCategoryIdentifier,
+        ]
+        guard supportedCategories.contains(notification.request.content.categoryIdentifier) else {
             completionHandler([])
             return
         }

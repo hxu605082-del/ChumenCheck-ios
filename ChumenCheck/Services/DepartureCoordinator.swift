@@ -18,6 +18,19 @@ final class DepartureCoordinator: ObservableObject {
     @Published private(set) var lastEventMessage: String
     @Published private(set) var lastEventDate: Date?
 
+    /// A geofence exit observed inside the reminder window. The automatic
+    /// check waits here until Wi‑Fi is also disconnected (and, when enabled,
+    /// the charger is unplugged), or until the short window expires.
+    private struct PendingExit {
+        let placeID: UUID
+        let placeName: String
+        let detectedAt: Date
+    }
+    private var pendingExit: PendingExit?
+    private var lastExitAt: Date?
+    private var lastWelcomeAt: Date?
+    private var lastWelcomePlaceID: UUID?
+
     private let stateStore = CheckStateStore.shared
     private let notifications = NotificationService.shared
     private let regions = RegionMonitoringManager.shared
@@ -31,6 +44,15 @@ final class DepartureCoordinator: ObservableObject {
     private let recentConfirmedSuppression: TimeInterval = 10 * 60
     /// Duplicate-window for an already-delivered check at the same place.
     private let samePlacePendingSuppression: TimeInterval = 30 * 60
+    /// After a geofence exit, a Wi‑Fi disconnect (and optional charger
+    /// unplug) within this window can still complete the same departure.
+    private let pendingExitWindow: TimeInterval = 2 * 60
+    /// Wi‑Fi reconnecting can only welcome the user back while it still
+    /// belongs to a recent departure, not every time the network toggles.
+    private let welcomeContextWindow: TimeInterval = 6 * 60 * 60
+    /// Region entry and Wi‑Fi reconnect usually arrive seconds apart; only
+    /// one welcome is posted for the same place and trip.
+    private let welcomeDedupeWindow: TimeInterval = 2 * 60
     /// An optional early cue may arrive just before the authoritative geofence
     /// exit. Carry it over briefly so the user is not notified twice.
     private let earlySignalCarryover: TimeInterval = 2 * 60
@@ -71,6 +93,7 @@ final class DepartureCoordinator: ObservableObject {
 
     func appDidBecomeActive() {
         Task { await notifications.refreshAuthorizationStatus() }
+        expirePendingIfNeeded(at: Date())
         reconcileExpiredCheckIfNeeded()
         refreshRegions()
     }
@@ -115,20 +138,27 @@ final class DepartureCoordinator: ObservableObject {
 
     func handleRegionEnter(placeID: UUID) {
         guard let place = fetchPlace(id: placeID), place.isEnabled else { return }
-        let now = Date()
+        completeReturn(place: place, at: Date())
+    }
 
-        guard let active = activeSession else {
-            updateStatus("已回到\(place.name)。清单状态为未核对，为下次出门准备好了。", date: now)
-            return
+    /// A real return (or a Wi‑Fi reconnect that completes the same trip)
+    /// clears any pending departure/check and posts one location-aware
+    /// welcome notice. The checklist is reset to "未核对" by clearing the
+    /// active session; there is no separate persisted tick state.
+    private func completeReturn(place: TriggerPlace, at date: Date) {
+        pendingExit = nil
+        lastExitAt = nil
+
+        if let active = activeSession {
+            notifications.removeNotification(sessionID: active.id)
+            activeSession = nil
+            stateStore.saveActive(nil)
         }
-
-        notifications.removeNotification(sessionID: active.id)
-        activeSession = nil
-        stateStore.saveActive(nil)
         if isCheckPresented {
             isCheckPresented = false
         }
-        updateStatus("已回到\(place.name)，清单状态已重置为“未核对”。", date: now)
+        updateStatus("欢迎回\(place.name)，清单状态已重置为“未核对”。", date: date)
+        postWelcome(place: place, at: date)
     }
 
     /// Called when `requestState(for:)` reports "inside". This is a state
@@ -138,6 +168,8 @@ final class DepartureCoordinator: ObservableObject {
     /// same-place automatic checks, or a previous-process manual check at home.
     func handleRegionStateDeterminedInside(placeID: UUID) {
         guard let place = fetchPlace(id: placeID), place.isEnabled else { return }
+        // A state query says we are inside, so any waiting exit is stale.
+        pendingExit = nil
         guard let active = activeSession,
               active.startedAt < processStartedAt,
               active.placeID == nil || active.placeID == placeID
@@ -155,6 +187,21 @@ final class DepartureCoordinator: ObservableObject {
     func handleRegionExit(placeID: UUID) {
         guard let place = fetchPlace(id: placeID), place.isEnabled else { return }
         let now = Date()
+        pendingExit = nil
+
+        // Leaving one circle while still inside another enabled circle is not
+        // a departure from the user's managed area and must not remind.
+        guard knownInsidePlace() == nil else {
+            updateStatus(
+                "检测到离开\(place.name)，但仍位于其他触发点内，本次不提醒。",
+                date: now
+            )
+            return
+        }
+
+        lastExitAt = now
+        lastWelcomeAt = nil
+        lastWelcomePlaceID = nil
 
         guard ReminderWindow.allows(date: now) else {
             updateStatus(
@@ -164,27 +211,146 @@ final class DepartureCoordinator: ObservableObject {
             return
         }
 
-        triggerAutomaticDeparture(trigger: .geofence, place: place, date: now)
+        if departureConditionsMet() {
+            triggerAutomaticDeparture(trigger: .geofence, place: place, date: now)
+        } else {
+            pendingExit = PendingExit(
+                placeID: place.id,
+                placeName: place.name,
+                detectedAt: now
+            )
+            updateStatus(pendingStatus(for: place.name), date: now)
+        }
     }
 
-    // MARK: - Optional early signals
+    // MARK: - Required Wi‑Fi condition, optional charger, welcome back
 
     private func handleAuxiliarySignal(_ signal: AuxiliarySignal, at date: Date) {
-        let defaults = UserDefaults.standard
-        let enabled: Bool
-        let trigger: CheckTrigger
+        expirePendingIfNeeded(at: date)
+        let chargerEnabled = UserDefaults.standard.bool(forKey: PreferenceKeys.chargerSignalEnabled)
+
         switch signal {
         case .wifiDisconnected:
-            enabled = defaults.bool(forKey: PreferenceKeys.wifiSignalEnabled)
-            trigger = .wifiDisconnected
+            attemptPendingDeparture(at: date)
+
         case .chargerUnplugged:
-            enabled = defaults.bool(forKey: PreferenceKeys.chargerSignalEnabled)
-            trigger = .chargerUnplugged
+            guard chargerEnabled else { return }
+            attemptPendingDeparture(at: date)
+
+        case .wifiReconnected:
+            // Reconnecting is only "coming home" when Core Location already
+            // knows we are inside an enabled place AND we observed a recent
+            // exit. Toggling Wi‑Fi while sitting at home stays quiet.
+            guard let place = knownInsidePlace(),
+                  let lastExitAt,
+                  date.timeIntervalSince(lastExitAt) <= welcomeContextWindow
+            else { return }
+            completeReturn(place: place, at: date)
         }
-        guard enabled else { return }
-        guard ReminderWindow.allows(date: date) else { return }
-        guard let place = knownInsidePlace() else { return }
-        triggerAutomaticDeparture(trigger: trigger, place: place, date: date)
+    }
+
+    /// Wi‑Fi must be usable and use the Wi‑Fi interface. Cellular may stay
+    /// connected; this is a link-level test, not SSID identification.
+    private var isWiFiDisconnected: Bool {
+        auxiliary.hasWiFiBaseline && !auxiliary.isOnWiFi
+    }
+
+    /// When "还需拔掉充电器" is on, it is a third required condition and is
+    /// checked from the current battery state. It never triggers on its own.
+    private var chargerConditionMet: Bool {
+        guard UserDefaults.standard.bool(forKey: PreferenceKeys.chargerSignalEnabled) else {
+            return true
+        }
+        return auxiliary.batteryState == .unplugged
+    }
+
+    private var departureConditionsMet: Bool {
+        isWiFiDisconnected && chargerConditionMet
+    }
+
+    private func pendingStatus(for placeName: String) -> String {
+        let waiting: String
+        switch (!isWiFiDisconnected, !chargerConditionMet) {
+        case (true, true): waiting = "等待 Wi‑Fi 断开并拔掉充电器后提醒。"
+        case (true, false): waiting = "等待 Wi‑Fi 断开后提醒。"
+        case (false, true): waiting = "等待拔掉充电器后提醒。"
+        case (false, false): waiting = "正在发送提醒。"
+        }
+        return "已离开\(placeName)，\(waiting)"
+    }
+
+    private func attemptPendingDeparture(at date: Date) {
+        guard let pending = pendingExit else { return }
+        guard date.timeIntervalSince(pending.detectedAt) <= pendingExitWindow else {
+            expirePendingIfNeeded(at: date)
+            return
+        }
+        guard knownInsidePlace() == nil else { return }
+        guard ReminderWindow.allows(date: date) else {
+            pendingExit = nil
+            updateStatus(
+                "离开\(pending.placeName)后等待期间已超出提醒时段，本次未提醒。",
+                date: date
+            )
+            return
+        }
+        guard departureConditionsMet() else {
+            updateStatus(pendingStatus(for: pending.placeName), date: date)
+            return
+        }
+        pendingExit = nil
+        triggerAutomaticDeparture(
+            trigger: .geofence,
+            place: fetchPlace(id: pending.placeID),
+            date: date
+        )
+    }
+
+    private func expirePendingIfNeeded(at date: Date) {
+        guard let pending = pendingExit,
+              date.timeIntervalSince(pending.detectedAt) > pendingExitWindow else { return }
+        pendingExit = nil
+        // Do not overwrite an active check's completion message.
+        if activeSession == nil {
+            updateStatus(
+                "离开\(pending.placeName)后 2 分钟内未满足提醒条件，本次未提醒。",
+                date: date
+            )
+        }
+    }
+
+    private func postWelcome(place: TriggerPlace, at date: Date) {
+        guard UserDefaults.standard.bool(forKey: PreferenceKeys.welcomeBackEnabled) else { return }
+        if let lastWelcomeAt,
+           let lastWelcomePlaceID,
+           lastWelcomePlaceID == place.id,
+           date.timeIntervalSince(lastWelcomeAt) < welcomeDedupeWindow {
+            return
+        }
+        lastWelcomeAt = date
+        lastWelcomePlaceID = place.id
+        let soundEnabled = UserDefaults.standard.bool(forKey: PreferenceKeys.notificationSoundEnabled)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.notifications.deliverWelcome(
+                placeName: place.name,
+                soundEnabled: soundEnabled
+            )
+            // A newer return may have replaced this welcome while the
+            // notification was being scheduled; do not overwrite its status.
+            guard self.lastWelcomeAt == date else { return }
+            switch result {
+            case .notAuthorized:
+                self.updateStatus(
+                    "欢迎回\(place.name)，但通知权限未开启，无法发送欢迎提示。",
+                    date: Date()
+                )
+            case .failed(let reason):
+                self.updateStatus("欢迎提示发送失败：\(reason)", date: Date())
+            case .scheduled, .cancelled:
+                break
+            }
+        }
     }
 
     private func knownInsidePlace() -> TriggerPlace? {
@@ -360,19 +526,34 @@ final class DepartureCoordinator: ObservableObject {
                 let message: String
                 switch trigger {
                 case .geofence:
-                    message = "检测到离开\(place?.name ?? "触发点")，已发送出门核对提醒。"
+                    let placeName = place?.name ?? "触发点"
+                    if UserDefaults.standard.bool(forKey: PreferenceKeys.chargerSignalEnabled) {
+                        message = "已离开\(placeName)、断开 Wi‑Fi 并拔掉充电器，已发送出门核对提醒。"
+                    } else {
+                        message = "已离开\(placeName)并断开 Wi‑Fi，已发送出门核对提醒。"
+                    }
                 case .wifiDisconnected:
-                    message = "检测到 Wi‑Fi 断开，已发送提前核对提醒。"
+                    message = "已断开 Wi‑Fi，已发送出门核对提醒。"
                 case .chargerUnplugged:
-                    message = "检测到拔掉充电器，已发送提前核对提醒。"
+                    message = "已拔掉充电器，已发送出门核对提醒。"
                 case .manual:
                     message = "已发送核对提醒。"
                 }
                 self.updateStatus(message, date: Date())
+                // When the app is active, bring the checklist up directly
+                // instead of making the user tap the notification. iOS does
+                // not allow an app to seize the foreground from the
+                // background or lock screen; there the notification is the
+                // entry point and tapping it opens this same page.
+                if UIApplication.shared.applicationState == .active,
+                   self.activeSession?.id == session.id,
+                   self.activeSession?.isFinished == false {
+                    self.isCheckPresented = true
+                }
 
             case .notAuthorized:
                 self.updateStatus(
-                    "检测到离开\(place?.name ?? "触发点")，但通知权限未开启，无法发送系统提醒。可在设置中允许通知，或使用“我要出门了”。",
+                    "已离开\(place?.name ?? "触发点")并断开 Wi‑Fi，但通知权限未开启，无法发送系统提醒。可在设置中允许通知，或使用“我要出门了”。",
                     date: Date()
                 )
                 if UIApplication.shared.applicationState == .active {

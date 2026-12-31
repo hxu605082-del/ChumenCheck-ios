@@ -51,7 +51,7 @@ struct ChecklistView: View {
             return "\(error) 可用手动核对。"
         }
         let names = enabledPlaces.map(\.name).joined(separator: "、")
-        return "离开\(names)时静默提醒。iOS 可能延迟几十秒到几分钟。"
+        return "离开\(names)并断开 Wi‑Fi 时提醒。iOS 可能延迟几十秒到几分钟。"
     }
 
     private var statusSymbol: String {
@@ -67,7 +67,7 @@ struct ChecklistView: View {
            let date = coordinator.lastEventDate,
            !coordinator.lastEventMessage.isEmpty {
             let stamp = date.formatted(.dateTime.month().day().hour().minute())
-            return "\(stamp) \(coordinator.lastEventMessage) 离开提醒可能延迟几十秒到几分钟。"
+            return "\(stamp) \(coordinator.lastEventMessage)"
         }
         return statusDetail
     }
@@ -273,7 +273,7 @@ struct ChecklistView: View {
 
             Text(items.isEmpty
                  ? "先添加至少一件物品"
-                 : "无需定位权限，不播放提示音。")
+            : "无需定位权限，直接打开核对页。")
                 .font(.footnote)
                 .foregroundStyle(Theme.inkSecondary)
                 .multilineTextAlignment(.center)

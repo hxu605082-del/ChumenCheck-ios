@@ -9,18 +9,24 @@ enum NotificationDeliveryResult {
     case failed(String)
 }
 
-/// Silent-by-default local notifications. Everything is scheduled on-device.
+/// Local notifications with original chimes, scheduled on-device.
+/// Sound is on by default (the user can turn it off in Settings); Focus modes,
+/// the ringer switch or a disconnected audio route may still suppress it.
 @MainActor
 final class NotificationService: ObservableObject {
     static let shared = NotificationService()
 
     nonisolated static let categoryIdentifier = "CHUMEN_DEPARTURE_CHECK"
+    nonisolated static let welcomeCategoryIdentifier = "CHUMEN_WELCOME"
+    nonisolated static let welcomeNotificationIdentifier = "CHUMEN_WELCOME"
     nonisolated static let markAllActionIdentifier = "CHUMEN_MARK_ALL_PACKED"
     nonisolated static let sessionIDKey = "sessionID"
 
     @Published private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
 
     private let center = UNUserNotificationCenter.current()
+    private static let departureSoundFile = "departure-chime.wav"
+    private static let welcomeSoundFile = "welcome-chime.wav"
 
     private init() {}
 
@@ -43,7 +49,14 @@ final class NotificationService: ObservableObject {
             intentIdentifiers: [],
             options: []
         )
-        center.setNotificationCategories([category])
+        // A welcome-back notice has no action; tapping it simply opens the app.
+        let welcomeCategory = UNNotificationCategory(
+            identifier: Self.welcomeCategoryIdentifier,
+            actions: [],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category, welcomeCategory])
     }
 
     func refreshAuthorizationStatus() async {
@@ -61,9 +74,37 @@ final class NotificationService: ObservableObject {
         return authorizationStatus
     }
 
-    /// Schedules an immediate local notification with no sound by default.
-    /// If the user opted in to sound in Settings, the system default sound is
-    /// attached instead. Focus modes may still change how it is presented.
+    private func isAuthorized(_ status: UNAuthorizationStatus) -> Bool {
+        switch status {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .denied, .notDetermined:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    /// Uses the bundled original chime; falls back to the system sound if the
+    /// resource is ever missing so the notification is never accidentally mute
+    /// while sound is enabled.
+    private static func chime(
+        named filename: String,
+        fallback: UNNotificationSound
+    ) -> UNNotificationSound {
+        let nsName = filename as NSString
+        guard Bundle.main.url(
+            forResource: nsName.deletingPathExtension,
+            withExtension: nsName.pathExtension
+        ) != nil else {
+            return fallback
+        }
+        return UNNotificationSound(named: UNNotificationSoundName(rawValue: filename))
+    }
+
+    /// Schedules an immediate departure check notification.
+    /// Sound uses the original departure chime when enabled; Focus modes may
+    /// still change how it is presented.
     func deliverDeparture(
         session: ActiveCheck,
         soundEnabled: Bool,
@@ -95,7 +136,9 @@ final class NotificationService: ObservableObject {
         content.categoryIdentifier = Self.categoryIdentifier
         content.threadIdentifier = "chumen.departure"
         content.userInfo = [Self.sessionIDKey: session.id.uuidString]
-        content.sound = soundEnabled ? .default : nil
+        content.sound = soundEnabled
+            ? Self.chime(named: Self.departureSoundFile, fallback: .default)
+            : nil
         content.interruptionLevel = .active
 
         let request = UNNotificationRequest(
@@ -115,8 +158,63 @@ final class NotificationService: ObservableObject {
         }
     }
 
+    /// Schedules the location-aware "welcome back" notice. The title is built
+    /// from the place name: 家 → 欢迎回家, 宿舍 → 欢迎回宿舍, 公司 → 欢迎回公司.
+    /// A fixed identifier replaces any previous welcome notice instead of
+    /// stacking them.
+    func deliverWelcome(
+        placeName: String?,
+        soundEnabled: Bool
+    ) async -> NotificationDeliveryResult {
+        let settings = await center.notificationSettings()
+        let status = settings.authorizationStatus
+        authorizationStatus = status
+        guard isAuthorized(status) else { return .notAuthorized }
+
+        let trimmed = placeName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title: String
+        let body: String
+        if trimmed.isEmpty {
+            title = "欢迎回来"
+            body = "已重新连接，清单状态为“未核对”。"
+        } else {
+            title = "欢迎回\(trimmed)"
+            body = "已回到\(trimmed)，清单状态已重置为“未核对”。"
+        }
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.categoryIdentifier = Self.welcomeCategoryIdentifier
+        content.threadIdentifier = "chumen.welcome"
+        content.sound = soundEnabled
+            ? Self.chime(named: Self.welcomeSoundFile, fallback: .default)
+            : nil
+        content.interruptionLevel = .active
+
+        let request = UNNotificationRequest(
+            identifier: Self.welcomeNotificationIdentifier,
+            content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 0.5, repeats: false)
+        )
+
+        do {
+            center.removeDeliveredNotifications(withIdentifiers: [Self.welcomeNotificationIdentifier])
+            try await center.add(request)
+            return .scheduled
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
     func removeNotification(sessionID: UUID) {
         let identifiers = [sessionID.uuidString]
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    func removeWelcomeNotification() {
+        let identifiers = [Self.welcomeNotificationIdentifier]
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }

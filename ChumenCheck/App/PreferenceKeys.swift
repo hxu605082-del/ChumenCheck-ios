@@ -13,13 +13,27 @@ enum PreferenceKeys {
     static let reminderWindowStart = "chumen.preferences.reminderWindowStart"
     static let reminderWindowEnd = "chumen.preferences.reminderWindowEnd"
 
+    /// Kept only so existing installs keep their stored value harmlessly.
+    /// Wi‑Fi disconnection is now a required trigger condition, not an
+    /// optional signal, so this key no longer gates anything.
     static let wifiSignalEnabled = "chumen.preferences.wifiSignalEnabled"
     static let chargerSignalEnabled = "chumen.preferences.chargerSignalEnabled"
+    static let welcomeBackEnabled = "chumen.preferences.welcomeBackEnabled"
 
     static let automaticProtectionWanted = "chumen.preferences.automaticProtectionWanted"
 
     static let lastEventMessage = "chumen.state.lastEventMessage"
     static let lastEventDate = "chumen.state.lastEventDate"
+
+    /// Defaults for fresh installs and for existing installs where the user
+    /// never changed the old silent-by-default sound switch.
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            notificationSoundEnabled: true,
+            welcomeBackEnabled: true,
+            chargerSignalEnabled: false,
+        ])
+    }
 }
 
 enum ReminderWindow {

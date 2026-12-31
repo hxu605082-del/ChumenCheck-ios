@@ -9,6 +9,7 @@ struct ChumenCheckApp: App {
     private let container: ModelContainer
 
     init() {
+        PreferenceKeys.registerDefaults()
         let persistence = PersistenceController.shared
         persistence.seedDefaultsIfNeeded()
         container = persistence.container

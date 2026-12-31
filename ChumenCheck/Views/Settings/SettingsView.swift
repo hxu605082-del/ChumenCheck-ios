@@ -9,12 +9,12 @@ struct SettingsView: View {
     @StateObject private var regions = RegionMonitoringManager.shared
     @StateObject private var auxiliary = AuxiliarySignalMonitor.shared
 
-    @AppStorage(PreferenceKeys.notificationSoundEnabled) private var soundEnabled = false
+    @AppStorage(PreferenceKeys.notificationSoundEnabled) private var soundEnabled = true
+    @AppStorage(PreferenceKeys.welcomeBackEnabled) private var welcomeBackEnabled = true
     @AppStorage(PreferenceKeys.hapticStrength) private var hapticStrength = HapticStrength.medium.rawValue
     @AppStorage(PreferenceKeys.reminderWindowEnabled) private var windowEnabled = false
     @AppStorage(PreferenceKeys.reminderWindowStart) private var windowStart = 7 * 60
     @AppStorage(PreferenceKeys.reminderWindowEnd) private var windowEnd = 22 * 60
-    @AppStorage(PreferenceKeys.wifiSignalEnabled) private var wifiSignalEnabled = false
     @AppStorage(PreferenceKeys.chargerSignalEnabled) private var chargerSignalEnabled = false
 
     @State private var showingOnboarding = false
@@ -23,9 +23,8 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 permissionSection
-                reminderStyleSection
-                windowSection
-                auxiliarySection
+                reminderSection
+                triggerSection
                 privacySection
             }
             .scrollContentBackground(.hidden)
@@ -149,17 +148,31 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } header: {
-            Text("自动提醒的权限")
+            Text("权限")
         } footer: {
-            Text("自动提醒需要通知与定位“始终允许”。拒绝后仍可用清单、地点和手动核对；用户主动上滑强退后，iOS 不会自动唤起。")
+            Text("需要通知与定位“始终允许”；拒绝后仍可手动核对。上滑强退后 iOS 不会自动唤起。")
         }
     }
 
-    // MARK: - Reminder style
+    // MARK: - Reminder (sound, haptics, optional time window)
 
-    private var reminderStyleSection: some View {
+    private var windowNote: String {
+        let behavior = "时段外自动离开不提醒、不计统计；手动核对不受限。"
+        if windowStart == windowEnd {
+            return "开始与结束相同，视为全天允许提醒。"
+        }
+        if windowStart > windowEnd {
+            return "跨午夜：从 \(ReminderWindow.format(minutes: windowStart)) 到次日 \(ReminderWindow.format(minutes: windowEnd)) 允许提醒。\(behavior)"
+        }
+        return behavior
+    }
+
+    private var reminderSection: some View {
         Section {
             Toggle("允许通知提示音", isOn: $soundEnabled)
+                .tint(Theme.controlTint)
+
+            Toggle("回到地点时欢迎回来", isOn: $welcomeBackEnabled)
                 .tint(Theme.controlTint)
 
             Picker("触感强度", selection: $hapticStrength) {
@@ -167,72 +180,45 @@ struct SettingsView: View {
                     Text(strength.title).tag(strength.rawValue)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .onChange(of: hapticStrength) { _, newValue in
                 if newValue != HapticStrength.off.rawValue {
                     HapticService.tap()
                 }
             }
-        } header: {
-            Text("提醒方式")
-        } footer: {
-            Text("默认不附声音。提示音、锁屏亮屏与振动受系统与专注模式影响；触感强度只作用于 App 内反馈。")
-        }
-    }
 
-    // MARK: - Time window
-
-    private var windowSummary: String {
-        if windowStart == windowEnd {
-            return "开始与结束相同，视为全天允许提醒。"
-        }
-        if windowStart < windowEnd {
-            return "每天 \(ReminderWindow.format(minutes: windowStart))–\(ReminderWindow.format(minutes: windowEnd)) 之间允许提醒。"
-        }
-        return "跨午夜：从 \(ReminderWindow.format(minutes: windowStart)) 到次日 \(ReminderWindow.format(minutes: windowEnd)) 允许提醒。"
-    }
-
-    private var windowSection: some View {
-        Section {
             Toggle("只在出门时段提醒", isOn: $windowEnabled)
                 .tint(Theme.controlTint)
 
             if windowEnabled {
                 TimeOfDayPicker(title: "开始", minutes: $windowStart)
                 TimeOfDayPicker(title: "结束", minutes: $windowEnd)
-                Text(windowSummary)
+                Text(windowNote)
                     .font(.footnote)
                     .foregroundStyle(Theme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } header: {
-            Text("时间窗口")
+            Text("提醒")
         } footer: {
-            Text("窗口外自动离开不提醒、不计统计，仍会重置；手动核对不受限。")
+            Text("提示音默认开启；连接耳机时从耳机播放，受静音、专注模式、系统音量与通知设置影响。欢迎回来按地点名提示（如“欢迎回家”），同一趟只提示一次。触感仅作用于 App 内。")
         }
     }
 
-    // MARK: - Optional auxiliary signals
+    // MARK: - Automatic trigger conditions
 
-    private var auxiliarySection: some View {
+    private var triggerSection: some View {
         Section {
-            Toggle("断开 Wi‑Fi 时提醒", isOn: $wifiSignalEnabled)
+            Toggle("还需拔掉充电器", isOn: $chargerSignalEnabled)
                 .tint(Theme.controlTint)
-            Text("状态：\(auxiliary.wifiStatusText)")
-                .font(.footnote)
-                .foregroundStyle(Theme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Toggle("拔掉充电器时提醒", isOn: $chargerSignalEnabled)
-                .tint(Theme.controlTint)
-            Text("状态：\(auxiliary.chargerStatusText)")
+            Text(auxiliary.baselineSummary)
                 .font(.footnote)
                 .foregroundStyle(Theme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         } header: {
-            Text("辅助信号 · 可选")
+            Text("自动提醒条件")
         } footer: {
-            Text("仅在 App 仍存活且系统确认你在触发点内时提前提示，挂起或强退后不保证。Wi‑Fi 只检测断开或切换，无法识别具体网络；重启路由器、切网或拔线都可能误报。")
+            Text("默认在“离开触发点 + Wi‑Fi 断开”同时满足时才提醒；开启上面的开关后还需拔掉充电器，三者缺一不提醒。离开后 2 分钟内断开 Wi‑Fi 可补提醒；App 被挂起时可能错过，建议先断 Wi‑Fi 再出门。Wi‑Fi 只判断连接状态，不识别具体网络。")
         }
     }
 
@@ -240,11 +226,6 @@ struct SettingsView: View {
 
     private var privacySection: some View {
         Section {
-            InfoNote(
-                systemImage: "lock.shield",
-                text: "清单、地点、历史与统计只保存在本机。无账号、无云同步、无第三方 SDK。"
-            )
-
             Button {
                 showingOnboarding = true
             } label: {
@@ -252,6 +233,8 @@ struct SettingsView: View {
             }
         } header: {
             Text("本机数据")
+        } footer: {
+            Text("清单、地点、历史与统计只保存在本机。无账号、无云同步、无第三方 SDK。")
         }
     }
 }

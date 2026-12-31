@@ -68,6 +68,10 @@ struct CheckView: View {
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 32)
+            // The check ledger is a custom screen (not a system List), so
+            // cap its measure on iPad; iPhones are narrower than 600pt.
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
         }
     }
 

@@ -99,6 +99,10 @@ struct OnboardingView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 14)
             }
+            // Keep the custom onboarding readable on iPad instead of
+            // stretching step copy and examples across the full width.
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -191,7 +195,7 @@ struct OnboardingView: View {
 
                 InfoNote(
                     systemImage: "wifi.slash",
-                    text: "可选增强：Wi‑Fi 断开或拔电时提前提醒，默认关闭，只在 App 存活时可靠，不能替代围栏。"
+                    text: "自动提醒需同时满足：离开已启用的触发点 + Wi‑Fi 断开；开启设置里的“还需拔掉充电器”后，还要拔掉充电器。离开后 2 分钟内断开 Wi‑Fi 可补提醒；App 被系统挂起时可能错过，建议先断开 Wi‑Fi 再出门。"
                 )
             }
             .padding(.horizontal, 20)
@@ -206,8 +210,8 @@ struct OnboardingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 stepHeader(
-                    title: "离开时，安静提醒",
-                    detail: "检测到离开后发一条本地通知，点开即可逐项核对。无需账号，也不上传数据。"
+                    title: "离开并断网，自动核对",
+                    detail: "检测到离开触发点且 Wi‑Fi 断开后，发一条本地通知；App 在前台时会直接弹出核对页。无需账号，也不上传数据。"
                 )
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -255,8 +259,13 @@ struct OnboardingView: View {
                 .accessibilityLabel("通知示例。出门核对，离开宿舍。房卡、耳机、充电器、钱包、钥匙、手机、雨伞。操作按钮：都带了。")
 
                 InfoNote(
-                    systemImage: "bell.slash",
-                    text: "默认静音：通知不附声音，前台有触感确认；锁屏或后台是否亮屏、振动由 iOS 决定。点开可逐项打勾，红点标出未确认；15 秒无操作自动收起，仍可回复“都带了”。回到触发点内自动重置。"
+                    systemImage: "bell",
+                    text: "提示音默认开启，连接耳机时从耳机播放；锁屏时通知可镜像到 Apple Watch，需在 Watch App 的“通知 → 出门核对”里开启“镜像我的 iPhone”。锁屏或后台不能自动抢前台，请点通知进入核对页；15 秒无操作自动收起，也可直接回复“都带了”。系统静音、专注模式或手表镜像设置会压制声音与振动。"
+                )
+
+                InfoNote(
+                    systemImage: "house.fill",
+                    text: "回到触发点或重新连上 Wi‑Fi 时，会按地点名提示“欢迎回家 / 欢迎回宿舍 / 欢迎回公司”，并把清单重置为“未核对”；同一趟只欢迎一次，可在设置中关闭。"
                 )
 
                 InfoNote(
