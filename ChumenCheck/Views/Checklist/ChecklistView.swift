@@ -51,7 +51,7 @@ struct ChecklistView: View {
             return "\(error) 可用手动核对。"
         }
         let names = enabledPlaces.map(\.name).joined(separator: "、")
-        return "离开\(names)并断开 Wi‑Fi 时提醒。iOS 可能延迟几十秒到几分钟。"
+        return "离开\(names)并断开 Wi‑Fi 时自动提醒；前台直接弹出核对页，锁屏点通知进入。"
     }
 
     private var statusSymbol: String {
@@ -260,20 +260,20 @@ struct ChecklistView: View {
 
     private var manualArea: some View {
         VStack(spacing: 8) {
-            Button {
-                HapticService.tap()
-                coordinator.startManualCheck()
-            } label: {
-                Label("我要出门了", systemImage: "arrow.right.circle.fill")
-            }
-            .buttonStyle(PrimaryActionButtonStyle())
-            .disabled(items.isEmpty)
-            .opacity(items.isEmpty ? 0.45 : 1.0)
-            .accessibilityHint("立即打开一次核对，不需要定位权限")
+        Button {
+            HapticService.tap()
+            coordinator.startManualCheck()
+        } label: {
+            Label("手动核对", systemImage: "hand.tap")
+        }
+        .buttonStyle(SecondaryActionButtonStyle())
+        .disabled(items.isEmpty)
+        .opacity(items.isEmpty ? 0.45 : 1.0)
+        .accessibilityHint("立即打开一次核对，不需要定位权限")
 
-            Text(items.isEmpty
-                 ? "先添加至少一件物品"
-            : "无需定位权限，直接打开核对页。")
+        Text(items.isEmpty
+            ? "先添加至少一件物品"
+            : "可选，自动提醒无需提前操作。")
                 .font(.footnote)
                 .foregroundStyle(Theme.inkSecondary)
                 .multilineTextAlignment(.center)

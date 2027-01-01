@@ -537,7 +537,7 @@ private struct SettingsGuideView: View {
             title: "Apple Watch 与后台",
             points: [
                 "在 iPhone 的 Watch App → 通知 → 出门核对，打开“镜像我的 iPhone”。只有 iPhone 锁屏、手表戴在腕上且已解锁、未开专注或睡眠模式时，系统才会把通知镜像到手表；App 无法绕过这些开关。",
-                "App 在后台或锁屏时不能自动抢前台，只能点通知进入核对页；用户主动上滑强退后，iOS 不会自动唤起。"
+                "App 在后台或锁屏时不能自动抢前台，只能点通知或“去核对”进入核对页；用户主动上滑强退后，iOS 不会自动唤起。"
             ]
         ),
         GuideTopic(

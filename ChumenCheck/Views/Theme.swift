@@ -76,6 +76,25 @@ struct PrimaryActionButtonStyle: ButtonStyle {
     }
 }
 
+/// Secondary full-width action (used for the optional manual check so the
+/// automatic flow, not a pre-departure tap, is the primary path).
+struct SecondaryActionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.ink)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 12)
+            .background(Theme.raisedSurface.opacity(configuration.isPressed ? 0.65 : 1.0))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                    .strokeBorder(Theme.hairline.opacity(0.6), lineWidth: 0.5)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+    }
+}
+
 /// Inline warm-paper button for permission / empty-state actions. Mirrors
 /// `.bordered-btn.prominent` in the preview and avoids system borderedProminent
 /// choosing a white label on our near-white tint.

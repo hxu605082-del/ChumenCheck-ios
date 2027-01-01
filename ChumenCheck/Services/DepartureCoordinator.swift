@@ -96,7 +96,20 @@ final class DepartureCoordinator: ObservableObject {
         Task { await notifications.refreshAuthorizationStatus() }
         expirePendingIfNeeded(at: Date())
         reconcileExpiredCheckIfNeeded()
+        presentPendingAutomaticCheckIfNeeded()
         refreshRegions()
+    }
+
+    /// Opening the app for any reason while an automatic check is still
+    /// waiting must land on the check page, not the checklist. Manual and
+    /// already-finished checks never trigger this.
+    private func presentPendingAutomaticCheckIfNeeded() {
+        guard !isCheckPresented,
+              let active = activeSession,
+              !active.isFinished,
+              active.trigger != .manual
+        else { return }
+        isCheckPresented = true
     }
 
     /// Reconciles Core Location's monitored circles with the enabled places.
@@ -683,29 +696,35 @@ final class DepartureCoordinator: ObservableObject {
             markAllPacked(sessionID: sessionID)
         case UNNotificationDismissActionIdentifier:
             return
+        case NotificationService.openCheckActionIdentifier:
+            openCheckFromNotification(active)
         default:
-            notifications.cancelFollowUps(sessionID: sessionID)
-            if active.isFinished {
-                if active.finishReason == .timedOut || active.finishReason == .dismissed {
-                    // The 15-second timer closed the page but left the
-                    // notification so it can still be used to finish checking.
-                    var reopened = active
-                    reopened.finishedAt = nil
-                    reopened.finishReason = nil
-                    reopened.lastInteractionAt = Date()
-                    activeSession = reopened
-                    stateStore.saveActive(reopened)
-                    isCheckPresented = true
-                } else {
-                    notifications.removeNotification(sessionID: active.id)
-                }
-            } else {
-                var inProgress = active
-                inProgress.lastInteractionAt = Date()
-                activeSession = inProgress
-                stateStore.saveActive(inProgress)
+            openCheckFromNotification(active)
+        }
+    }
+
+    private func openCheckFromNotification(_ active: ActiveCheck) {
+        notifications.cancelFollowUps(sessionID: active.id)
+        if active.isFinished {
+            if active.finishReason == .timedOut || active.finishReason == .dismissed {
+                // The 15-second timer closed the page but left the
+                // notification so it can still be used to finish checking.
+                var reopened = active
+                reopened.finishedAt = nil
+                reopened.finishReason = nil
+                reopened.lastInteractionAt = Date()
+                activeSession = reopened
+                stateStore.saveActive(reopened)
                 isCheckPresented = true
+            } else {
+                notifications.removeNotification(sessionID: active.id)
             }
+        } else {
+            var inProgress = active
+            inProgress.lastInteractionAt = Date()
+            activeSession = inProgress
+            stateStore.saveActive(inProgress)
+            isCheckPresented = true
         }
     }
 

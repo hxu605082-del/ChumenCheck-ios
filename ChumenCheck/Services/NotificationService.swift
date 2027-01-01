@@ -19,6 +19,7 @@ final class NotificationService: ObservableObject {
     nonisolated static let categoryIdentifier = "CHUMEN_DEPARTURE_CHECK"
     nonisolated static let welcomeCategoryIdentifier = "CHUMEN_WELCOME"
     nonisolated static let welcomeNotificationIdentifier = "CHUMEN_WELCOME"
+    nonisolated static let openCheckActionIdentifier = "CHUMEN_OPEN_CHECK"
     nonisolated static let markAllActionIdentifier = "CHUMEN_MARK_ALL_PACKED"
     nonisolated static let sessionIDKey = "sessionID"
 
@@ -42,6 +43,13 @@ final class NotificationService: ObservableObject {
     }
 
     func registerCategories() {
+        // Tapping this action brings the app to the foreground and opens the
+        // full-screen check page. Tapping the notification body does the same.
+        let openCheck = UNNotificationAction(
+            identifier: Self.openCheckActionIdentifier,
+            title: "去核对",
+            options: [.foreground]
+        )
         let markAll = UNNotificationAction(
             identifier: Self.markAllActionIdentifier,
             title: "都带了",
@@ -49,7 +57,7 @@ final class NotificationService: ObservableObject {
         )
         let category = UNNotificationCategory(
             identifier: Self.categoryIdentifier,
-            actions: [markAll],
+            actions: [openCheck, markAll],
             intentIdentifiers: [],
             options: []
         )
