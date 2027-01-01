@@ -19,6 +19,7 @@ enum PreferenceKeys {
     static let wifiSignalEnabled = "chumen.preferences.wifiSignalEnabled"
     static let chargerSignalEnabled = "chumen.preferences.chargerSignalEnabled"
     static let welcomeBackEnabled = "chumen.preferences.welcomeBackEnabled"
+    static let strongAlertEnabled = "chumen.preferences.strongAlertEnabled"
 
     static let automaticProtectionWanted = "chumen.preferences.automaticProtectionWanted"
 
@@ -32,6 +33,7 @@ enum PreferenceKeys {
             notificationSoundEnabled: true,
             welcomeBackEnabled: true,
             chargerSignalEnabled: false,
+            strongAlertEnabled: true,
         ])
     }
 }

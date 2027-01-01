@@ -47,6 +47,9 @@ struct BackupRecord: Codable {
 struct BackupPreferences: Codable {
     let soundEnabled: Bool
     let welcomeBackEnabled: Bool
+    /// Optional so backups created before the strong-alert preference existed
+    /// still decode; missing means the default (on).
+    let strongAlertEnabled: Bool?
     let hapticStrength: Int
     let windowEnabled: Bool
     let windowStart: Int
@@ -112,6 +115,7 @@ enum BackupService {
         let preferences = BackupPreferences(
             soundEnabled: defaults.object(forKey: PreferenceKeys.notificationSoundEnabled) as? Bool ?? true,
             welcomeBackEnabled: defaults.object(forKey: PreferenceKeys.welcomeBackEnabled) as? Bool ?? true,
+            strongAlertEnabled: defaults.object(forKey: PreferenceKeys.strongAlertEnabled) as? Bool ?? true,
             hapticStrength: defaults.object(forKey: PreferenceKeys.hapticStrength) as? Int ?? HapticStrength.medium.rawValue,
             windowEnabled: defaults.bool(forKey: PreferenceKeys.reminderWindowEnabled),
             windowStart: defaults.object(forKey: PreferenceKeys.reminderWindowStart) as? Int ?? 7 * 60,
@@ -277,6 +281,7 @@ enum BackupService {
             let prefs = backup.preferences
             defaults.set(prefs.soundEnabled, forKey: PreferenceKeys.notificationSoundEnabled)
             defaults.set(prefs.welcomeBackEnabled, forKey: PreferenceKeys.welcomeBackEnabled)
+            defaults.set(prefs.strongAlertEnabled ?? true, forKey: PreferenceKeys.strongAlertEnabled)
             defaults.set(min(max(prefs.hapticStrength, 0), 3), forKey: PreferenceKeys.hapticStrength)
             defaults.set(prefs.windowEnabled, forKey: PreferenceKeys.reminderWindowEnabled)
             defaults.set(min(max(prefs.windowStart, 0), 1_439), forKey: PreferenceKeys.reminderWindowStart)

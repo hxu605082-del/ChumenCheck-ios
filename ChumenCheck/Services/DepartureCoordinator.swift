@@ -528,6 +528,13 @@ final class DepartureCoordinator: ObservableObject {
         stateStore.saveActive(session)
 
         let soundEnabled = UserDefaults.standard.bool(forKey: PreferenceKeys.notificationSoundEnabled)
+        // Strong alert: only for a background/locked trigger without
+        // headphones. The app asks iOS for two extra notifications; in the
+        // foreground the check page opens and an in-app haptic burst is used
+        // instead. Headphones keep the reminder to a single alert.
+        let strongAlert = UserDefaults.standard.bool(forKey: PreferenceKeys.strongAlertEnabled)
+            && !AudioRoute.hasHeadphonesConnected
+            && UIApplication.shared.applicationState != .active
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard self.activeSession?.id == session.id else { return }
@@ -535,6 +542,7 @@ final class DepartureCoordinator: ObservableObject {
             let result = await self.notifications.deliverDeparture(
                 session: session,
                 soundEnabled: soundEnabled,
+                strongAlert: strongAlert,
                 isStillCurrent: { [weak self] in
                     guard let self else { return false }
                     return self.activeSession?.id == session.id
@@ -584,6 +592,9 @@ final class DepartureCoordinator: ObservableObject {
                    self.activeSession?.id == session.id,
                    self.activeSession?.isFinished == false {
                     self.isCheckPresented = true
+                    // The check page is already open; do not keep firing
+                    // follow-up alerts over it.
+                    self.notifications.cancelFollowUps(sessionID: session.id)
                 }
 
             case .notAuthorized:
@@ -673,6 +684,7 @@ final class DepartureCoordinator: ObservableObject {
         case UNNotificationDismissActionIdentifier:
             return
         default:
+            notifications.cancelFollowUps(sessionID: sessionID)
             if active.isFinished {
                 if active.finishReason == .timedOut || active.finishReason == .dismissed {
                     // The 15-second timer closed the page but left the
@@ -698,7 +710,9 @@ final class DepartureCoordinator: ObservableObject {
     }
 
     func handleForegroundNotification() {
-        HapticService.arrival()
+        let strong = UserDefaults.standard.bool(forKey: PreferenceKeys.strongAlertEnabled)
+            && !AudioRoute.hasHeadphonesConnected
+        HapticService.alert(strong: strong)
     }
 
     /// Called after a backup replaces the local checklist, places, history and
@@ -847,6 +861,7 @@ final class DepartureCoordinator: ObservableObject {
         stateStore.saveActive(session)
         // Keep the delivered notification on timeout/dismiss. The user may
         // still answer "都带了" or tap it to reopen; re-entry/new checks remove it.
+        notifications.cancelFollowUps(sessionID: session.id)
         isCheckPresented = false
 
         if persistRecord(for: session) {
@@ -865,6 +880,9 @@ final class DepartureCoordinator: ObservableObject {
 
     func forceDismissCheckWithoutRecording() {
         // Used only if SwiftUI clears the full-screen cover itself.
+        if let active = activeSession {
+            notifications.cancelFollowUps(sessionID: active.id)
+        }
         isCheckPresented = false
     }
 

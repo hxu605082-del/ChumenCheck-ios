@@ -11,6 +11,7 @@ struct SettingsView: View {
     @StateObject private var auxiliary = AuxiliarySignalMonitor.shared
 
     @AppStorage(PreferenceKeys.notificationSoundEnabled) private var soundEnabled = true
+    @AppStorage(PreferenceKeys.strongAlertEnabled) private var strongAlertEnabled = true
     @AppStorage(PreferenceKeys.welcomeBackEnabled) private var welcomeBackEnabled = true
     @AppStorage(PreferenceKeys.hapticStrength) private var hapticStrength = HapticStrength.medium.rawValue
     @AppStorage(PreferenceKeys.reminderWindowEnabled) private var windowEnabled = false
@@ -269,6 +270,11 @@ struct SettingsView: View {
             }
             .tint(Theme.controlTint)
 
+            Toggle(isOn: $strongAlertEnabled) {
+                Label("未戴耳机时强提醒", systemImage: "speaker.wave.3")
+            }
+            .tint(Theme.controlTint)
+
             Toggle(isOn: $welcomeBackEnabled) {
                 Label("欢迎回来提示", systemImage: "house")
             }
@@ -513,6 +519,7 @@ private struct SettingsGuideView: View {
             title: "提示音、耳机与触感",
             points: [
                 "提示音默认开启：离开用上行双音，欢迎回来用下行双音。",
+                "开启“未戴耳机时强提醒”后，未检测到耳机且 App 在后台或锁屏时，会连续发送 3 次通知（约第 0、4、8 秒）来增加提示音与振动次数；App 在前台时会改用连续 3 次触感。检测到耳机时只提醒一次。iOS 不提供自定义振动次数，静音或专注模式仍可能压制声音与振动。",
                 "声音从当前音频输出播放，连接耳机时从耳机响；静音开关、专注模式、系统音量与通知设置可能压制声音。",
                 "触感强度只作用于 App 内；锁屏或后台通知的振动由系统决定。"
             ]

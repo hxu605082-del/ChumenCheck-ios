@@ -27,6 +27,10 @@ final class NotificationService: ObservableObject {
     private let center = UNUserNotificationCenter.current()
     private static let departureSoundFile = "departure-chime.wav"
     private static let welcomeSoundFile = "welcome-chime.wav"
+    /// Extra alerts used by the "strong alert" mode when no headphones are
+    /// connected and the app is not in the foreground. The primary alert is
+    /// scheduled at 0.5s; these two add roughly +3.5s and +7.5s.
+    private static let followUpDelays: [TimeInterval] = [4.0, 8.0]
 
     private init() {}
 
@@ -108,6 +112,7 @@ final class NotificationService: ObservableObject {
     func deliverDeparture(
         session: ActiveCheck,
         soundEnabled: Bool,
+        strongAlert: Bool = false,
         isStillCurrent: () -> Bool
     ) async -> NotificationDeliveryResult {
         let settings = await center.notificationSettings()
@@ -152,6 +157,23 @@ final class NotificationService: ObservableObject {
         guard isStillCurrent() else { return .cancelled }
         do {
             try await center.add(request)
+            if strongAlert {
+                for (offset, delay) in Self.followUpDelays.enumerated() {
+                    guard isStillCurrent() else {
+                        removeNotification(sessionID: session.id)
+                        return .cancelled
+                    }
+                    let followUp = UNNotificationRequest(
+                        identifier: "\(session.id.uuidString)-\(offset + 2)",
+                        content: content,
+                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+                    )
+                    // The primary alert is already scheduled; a failed
+                    // follow-up must not turn the whole delivery into a
+                    // failure. Best effort is enough for the extra pulses.
+                    try? await center.add(followUp)
+                }
+            }
             return .scheduled
         } catch {
             return .failed(error.localizedDescription)
@@ -209,8 +231,17 @@ final class NotificationService: ObservableObject {
 
     func removeNotification(sessionID: UUID) {
         let identifiers = [sessionID.uuidString]
+            + Self.followUpDelays.indices.map { "\(sessionID.uuidString)-\($0 + 2)" }
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    /// Stops only the not-yet-delivered follow-ups; the primary notification
+    /// stays available (for example after the user opens the check page or
+    /// dismisses it before the second/third alert fires).
+    func cancelFollowUps(sessionID: UUID) {
+        let identifiers = Self.followUpDelays.indices.map { "\(sessionID.uuidString)-\($0 + 2)" }
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
     func removeWelcomeNotification() {

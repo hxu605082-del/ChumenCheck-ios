@@ -1,5 +1,6 @@
 import UIKit
 import Foundation
+import AVFAudio
 
 enum HapticStrength: Int, CaseIterable, Identifiable {
     case off = 0
@@ -15,6 +16,26 @@ enum HapticStrength: Int, CaseIterable, Identifiable {
         case .light: return "轻"
         case .medium: return "中"
         case .strong: return "强"
+        }
+    }
+}
+
+/// Read-only audio route check used to decide whether a stronger reminder
+/// makes sense. It reports connected audio outputs, not whether earbuds are
+/// actually in someone's ears. When the route cannot be read (for example on
+/// a simulator) it falls back to "no headphones", which only makes the
+/// reminder stronger, never weaker.
+enum AudioRoute {
+    static var hasHeadphonesConnected: Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return outputs.contains { output in
+            switch output.portType {
+            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE,
+                 .airPlay, .usbAudio, .carAudio, .lineOut:
+                return true
+            default:
+                return false
+            }
         }
     }
 }
@@ -52,6 +73,21 @@ enum HapticService {
         let generator = UIImpactFeedbackGenerator(style: style)
         generator.prepare()
         generator.impactOccurred(intensity: intensity)
+    }
+
+    /// Foreground strong alert: the first pulse now, then two more pulses if
+    /// the phone is not on headphones. Notification vibration patterns are
+    /// controlled by iOS; this burst only covers the in-app foreground case.
+    static func alert(strong: Bool) {
+        arrival()
+        guard strong, currentStrength != .off else { return }
+        Task { @MainActor in
+            for _ in 0..<2 {
+                try? await Task.sleep(nanoseconds: 380_000_000)
+                guard !Task.isCancelled else { return }
+                arrival()
+            }
+        }
     }
 
     static func success() {
