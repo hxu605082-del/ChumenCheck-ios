@@ -198,7 +198,7 @@ struct PlacesView: View {
         case .authorizedWhenInUse:
             return "仅使用期间无法后台检测。请改为“始终允许”，或手动核对。"
         case .denied:
-            return "自动检测不会触发；仍可用“我要出门了”手动核对。"
+            return "自动检测不会触发；仍可用“手动核对”。"
         case .restricted:
             return "定位受系统限制；地点仍可保存，可手动核对。"
         case .notDetermined:

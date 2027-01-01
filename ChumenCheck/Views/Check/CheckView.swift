@@ -179,7 +179,7 @@ struct CheckView: View {
                 .accessibilityHidden(true)
             Text("这次核对已经结束")
                 .font(.title3.weight(.semibold))
-            Text("在清单页点“我要出门了”开始新的核对。")
+            Text("在清单页点“手动核对”开始新的核对。")
                 .font(.subheadline)
                 .foregroundStyle(Theme.inkSecondary)
                 .multilineTextAlignment(.center)

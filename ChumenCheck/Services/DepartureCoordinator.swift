@@ -38,7 +38,7 @@ final class DepartureCoordinator: ObservableObject {
     private let auxiliary = AuxiliarySignalMonitor.shared
     private let persistence = PersistenceController.shared
 
-    /// Only used when the user explicitly opens "我要出门了" again.
+    /// Only used when the user explicitly opens "手动核对" again.
     private let manualStaleInterval: TimeInterval = 6 * 60 * 60
     /// A confirmed completion suppresses only a duplicate signal from the
     /// same just-finished trip. Timeouts and dismissals never suppress.
@@ -612,7 +612,7 @@ final class DepartureCoordinator: ObservableObject {
 
             case .notAuthorized:
                 self.updateStatus(
-                    "已离开\(place?.name ?? "触发点")并断开 Wi‑Fi，但通知权限未开启，无法发送系统提醒。可在设置中允许通知，或使用“我要出门了”。",
+                    "已离开\(place?.name ?? "触发点")并断开 Wi‑Fi，但通知权限未开启，无法发送系统提醒。可在设置中允许通知，或使用“手动核对”。",
                     date: Date()
                 )
                 if UIApplication.shared.applicationState == .active {
