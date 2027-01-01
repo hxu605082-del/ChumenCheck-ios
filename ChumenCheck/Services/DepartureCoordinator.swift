@@ -709,10 +709,16 @@ final class DepartureCoordinator: ObservableObject {
         }
     }
 
-    func handleForegroundNotification() {
-        let strong = UserDefaults.standard.bool(forKey: PreferenceKeys.strongAlertEnabled)
-            && !AudioRoute.hasHeadphonesConnected
-        HapticService.alert(strong: strong)
+    func handleForegroundNotification(isDepartureNotice: Bool) {
+        // Only the departure reminder uses the strong foreground burst.
+        // A welcome-back notice stays a single gentle arrival haptic.
+        if isDepartureNotice {
+            let strong = UserDefaults.standard.bool(forKey: PreferenceKeys.strongAlertEnabled)
+                && !AudioRoute.hasHeadphonesConnected
+            HapticService.alert(strong: strong)
+        } else {
+            HapticService.arrival()
+        }
     }
 
     /// Called after a backup replaces the local checklist, places, history and

@@ -31,12 +31,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
 
         let soundEnabled = UserDefaults.standard.bool(forKey: PreferenceKeys.notificationSoundEnabled)
+        let isDepartureNotice = notification.request.content.categoryIdentifier == NotificationService.categoryIdentifier
         Task { @MainActor in
             var options: UNNotificationPresentationOptions = [.banner, .list]
             if soundEnabled {
                 options.insert(.sound)
             }
-            DepartureCoordinator.shared.handleForegroundNotification()
+            DepartureCoordinator.shared.handleForegroundNotification(isDepartureNotice: isDepartureNotice)
             completionHandler(options)
         }
     }
